@@ -1,0 +1,9 @@
+PerlModule My::PIAuth
+
+<Location /secure>
+    AuthType Basic
+    AuthName "privacyIDEA protected"
+    PerlAuthenHandler My::PIAuth
+
+    Require valid-user
+</Location>
