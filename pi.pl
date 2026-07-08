@@ -1,4 +1,4 @@
-package My::PIAuth;
+package HZS::PIAuth;
 
 use strict;
 use warnings;
