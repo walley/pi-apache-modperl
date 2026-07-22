@@ -3,8 +3,6 @@ package HZS::PIAuth;
 use strict;
 use warnings;
 
-use Apache2::RequestRec ();
-use Apache2::RequestUtil ();
 use Apache2::Const -compile => qw(
     :cmd_how :common :config :conn_keepalive :context 
     :filter_type :http :input_mode :log :methods :mpmq 
@@ -12,6 +10,9 @@ use Apache2::Const -compile => qw(
 );
 use Apache2::Log;
 use Apache2::Access ();
+use Apache2::RequestRec ();
+use Apache2::RequestUtil ();
+
 use LWP::UserAgent;
 use JSON qw(decode_json);
 use Data::Dumper;
@@ -38,14 +39,17 @@ sub handler {
 
   $ok = 1;
   openlog('PIAuth', 'cons,pid', 'local2');
+  syslog('info', "Start");
 
   $r = shift;
+
 
   if (!$r->is_initial_req) {
     syslog('info', "non initial request");
     if ($r->main) {
         $r->log_error("Subrequest parent URI: " . $r->main->uri);
     }
+
     # Check if the parent/initial request already has an authorized user
     my $main_r = $r->main || $r->prev;
     if ($main_r && $main_r->user) {
@@ -58,26 +62,32 @@ sub handler {
     return Apache2::Const::DECLINED;
   }
 
+  syslog('info', "initial request");
   ($rc, $pass) = $r->get_basic_auth_pw;
+  $user = $r->user;
+
+  my ($u, $p, $o);
+
 
   if ($rc != Apache2::Const::OK) {
     syslog('info', "rc:$rc");
     closelog();
     return $rc;
+  } else {
+    syslog('info', "rc ok");
   }
+  syslog('info', "user pass: $user $pass");
 
-  $user = $r->user();
+  ($u, $p, $o) = &parse_input($user, $pass);
+  syslog('info', "Dialog: $u $p $o");
 
-  syslog('info', "Obtained u-p>($user-$pass).");
-
-  my ($u, $p, $o) = &parse_input($user, $pass);
 
   if ($do_2fa or $o ne "") {
     unless (defined $p && defined $o && length $p && length $o) {
-      $r->log_error("privacyIDEA invalid credential format, expected password:otp");
+      syslog('info', "invalid credential format, expected password:otp");
       $r->note_basic_auth_failure;
       closelog();
-      return Apache2::Const::HTTP_UNAUTHORIZED;
+      return Apache2::Const::DECLINED;
     }
 #    $pi_pass = $p . $o;
     $pi_pass = $o . $p;
@@ -106,7 +116,7 @@ sub handler {
     $r->log_error("POST unsuccessful");
     $r->note_basic_auth_failure;
     closelog();
-    return Apache2::Const::HTTP_UNAUTHORIZED;
+    return Apache2::Const::DECLINED;
   }
 
   my $json;
@@ -114,7 +124,7 @@ sub handler {
     $r->log_error("invalid JSON response");
     syslog('info', "invalid JSON response");
     $r->note_basic_auth_failure;
-    return Apache2::Const::HTTP_UNAUTHORIZED;
+    return Apache2::Const::DECLINED;
   };
 
   # privacyIDEA success: result.status == true AND result.value == true
@@ -126,7 +136,7 @@ sub handler {
 
   if ($status && $value) {
     syslog('info', "OK for $user");
-    $r->user($user);
+    $r->user($u);
     closelog();
     return Apache2::Const::OK;
   } else {
@@ -137,7 +147,7 @@ sub handler {
     syslog('info', "Failed for $user:$msg");
     $r->note_basic_auth_failure;
     closelog();
-    return Apache2::Const::HTTP_UNAUTHORIZED;
+    return Apache2::Const::DECLINED;
   }
 
 }
@@ -171,10 +181,5 @@ sub parse_input {
     syslog('info', "parse_input():u.p.o ($u.$p.$o)");
     return ($u, $p, $o);
 }
-
-#    $r->note_basic_auth_failure;
-#    my $return_status = Apache2::Const::HTTP_UNAUTHORIZED;
-#    closelog();
-#    return Apache2::Const::HTTP_UNAUTHORIZED;
 
 1;
